@@ -2369,70 +2369,14 @@ namespace Plank {
     /**
      * Computes the struts for the dock.
      *
+     * Strut reservation is disabled so the dock never claims screen space on X11;
+     * all entries are explicitly zeroed.
+     *
      * @param struts the array to contain the struts
      */
     public void get_struts (ref ulong[] struts) {
-      // Reservations must describe current reality: re-resolve the
-      // selected monitor and require its raw geometry to match the last
-      // valid measurement, so hotplug windows and mid-transition mode
-      // flips can never reassert retained geometry (a removed monitor's
-      // rectangle could even wrap the depth arithmetic once the root
-      // shrinks)
-      unowned Gdk.Screen screen = controller.window.get_screen ();
-      if (find_monitor_number (screen, controller.prefs.Monitor) != monitor_num)
-        return;
-
-      var raw_geo = screen.get_display ().get_monitor (monitor_num).get_geometry ();
-
-      // A positive live reading is required first: without it, a transient
-      // zero geometry at startup would compare equal to the zero-seeded
-      // reference despite no valid measurement ever having occurred
-      if (raw_geo.width <= 0 || raw_geo.height <= 0)
-        return;
-
-      if (raw_geo.x != last_raw_geo.x || raw_geo.y != last_raw_geo.y
-          || raw_geo.width != last_raw_geo.width || raw_geo.height != last_raw_geo.height)
-        return;
-
-      // In monitor mode the applied rectangle must be the raw geometry
-      // itself; right after a flip away from the work area it can still
-      // be margin-shrunk until the scheduled episode measures
-      if (use_monitor_geometry ()
-          && (monitor_geo.x != raw_geo.x || monitor_geo.y != raw_geo.y
-              || monitor_geo.width != raw_geo.width || monitor_geo.height != raw_geo.height))
-        return;
-
-      // Before the window is realized there is no Gdk.Window to read the
-      // scale factor from; keep the last-known value
-      unowned Gdk.Window? window = controller.window.get_window ();
-      if (window != null)
-        window_scale_factor = window.get_scale_factor ();
-
-      // Per the _NET_WM_STRUT_PARTIAL spec, all coordinates are root window
-      // coordinates and struts are relative to the screen edge, not the
-      // monitor edge. Compute screen bounds from monitor geometries so
-      // everything is in GDK logical pixels — screen.get_width/get_height()
-      // behavior varies across GTK3 versions and distro patches.
-      var display = controller.window.get_display ();
-      int screen_width = 0;
-      int screen_height = 0;
-      for (var i = 0; i < display.get_n_monitors (); i++) {
-        var geo = display.get_monitor (i).get_geometry ();
-
-        // With a monitor past the dock's edge, the strut would reach over
-        // that monitor too, so reserve nothing and let maximized windows on
-        // this monitor cover the dock
-        if (monitor_past_dock_edge (Position, geo, raw_geo))
-          return;
-
-        screen_width = int.max (screen_width, geo.x + geo.width);
-        screen_height = int.max (screen_height, geo.y + geo.height);
-      }
-
-      compute_struts (ref struts, Position, monitor_geo,
-                      screen_width, screen_height,
-                      VisibleDockWidth, VisibleDockHeight,
-                      GapSize, window_scale_factor);
+      for (var i = 0; i < struts.length; i++)
+        struts[i] = 0UL;
     }
 
     /**

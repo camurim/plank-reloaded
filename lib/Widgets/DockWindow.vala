@@ -43,13 +43,9 @@ namespace Plank {
 
     /**
      * Whether a non-empty strut is currently applied on our window.
+     * Always false because this build never reserves X11 struts.
      */
     internal bool struts_asserted { get; private set; default = false; }
-
-    // While set, update_struts writes nothing at all: the struts were
-    // already emptied by clear_struts and must stay that way until
-    // release_struts ends the measurement episode
-    bool struts_withheld = false;
 
 
     /**
@@ -74,16 +70,15 @@ namespace Plank {
     int requested_y;
     int window_position_retry = 0;
 
-    X.Atom strut_partial_atom = X.None;
-    X.Atom strut_atom = X.None;
     X.Atom wm_protocols_atom = X.None;
     X.Atom wm_take_focus_atom = X.None;
+    X.Atom plank_no_blur_atom = X.None;
 
     /**
      * Creates a new dock window.
      */
     public DockWindow (DockController controller) {
-      GLib.Object (controller : controller, type : Gtk.WindowType.TOPLEVEL, type_hint : Gdk.WindowTypeHint.DOCK);
+      GLib.Object (controller : controller, type : Gtk.WindowType.TOPLEVEL, type_hint : Gdk.WindowTypeHint.UTILITY);
     }
 
     construct
@@ -96,6 +91,7 @@ namespace Plank {
       // What window manager rules match to single out the dock
       role = DOCK_WINDOW_ROLE;
 
+      set_keep_above (true);
       stick ();
 
       add_events (Gdk.EventMask.BUTTON_PRESS_MASK
@@ -109,9 +105,11 @@ namespace Plank {
       controller.prefs.notify["HideMode"].connect (update_struts);
 
       // Remove WM_TAKE_FOCUS after realization to prevent focus
-      // stealing under focus-follows-mouse / sloppy focus policies.
+      // stealing under focus-follows-mouse / sloppy focus policies,
+      // and expose _PLANK_NO_BLUR for compositors such as Picom.
       realize.connect (() => {
         remove_take_focus ();
+        set_no_blur_property ();
       });
     }
 
@@ -838,106 +836,28 @@ namespace Plank {
     }
 
     /**
-     * (Re)applies the dock's struts for its current state.
+     * No-op: X11 struts (_NET_WM_STRUT / _NET_WM_STRUT_PARTIAL) are intentionally
+     * disabled so the dock never reserves screen space in any hide mode.
      */
     internal void update_struts () {
-      // A measurement episode is in flight: the struts are already empty
-      // and must stay that way until release_struts ends it. Skipping the
-      // write also keeps our own no-op property writes from echoing back
-      // as work-area events and resetting the episode.
-      if (struts_withheld) {
-        debug ("DockWindow.update_struts () skipped, struts withheld");
-        return;
-      }
-
-      // Struts cannot exist before the window does; guard before computing
-      // them, since get_struts reads window properties
-      if (!get_realized ())
-        return;
-
-      var struts = new ulong[Struts.N_VALUES];
-
-      if (controller.prefs.HideMode == HideType.NONE)
-        controller.position_manager.get_struts (ref struts);
-
-      write_struts (struts);
+      struts_asserted = false;
+      debug ("DockWindow.update_struts () disabled (no X11 struts applied)");
     }
 
     /**
-     * Withholds the dock's struts for a measurement episode, so the work
-     * area can be measured without our own reservation folded into it.
-     * Zeros only need writing when a strut is actually up.
+     * No-op: struts are never asserted on the X11 window.
      */
     internal void clear_struts () {
+      struts_asserted = false;
       debug ("DockWindow.clear_struts ()");
-      struts_withheld = true;
-
-      if (struts_asserted)
-        write_struts (new ulong[Struts.N_VALUES]);
     }
 
     /**
-     * Ends a clear_struts measurement episode, reapplying the struts if
-     * the current state calls for any. Writes happen only when a real
-     * strut is due: a no-op zeros rewrite would echo back as a work-area
-     * event and needlessly reset the episode machinery.
+     * No-op: struts are never asserted on the X11 window.
      */
     internal void release_struts () {
-      if (!struts_withheld)
-        return;
-
+      struts_asserted = false;
       debug ("DockWindow.release_struts ()");
-      struts_withheld = false;
-
-      if (controller.prefs.HideMode == HideType.NONE)
-        update_struts ();
-    }
-
-    void write_struts (ulong[] struts) {
-      var desired_asserted = struts[Struts.LEFT] > 0UL || struts[Struts.RIGHT] > 0UL
-                             || struts[Struts.TOP] > 0UL || struts[Struts.BOTTOM] > 0UL;
-
-      // An empty-to-empty write carries no information, and on a WM that
-      // republishes work-area hints for value-unchanged strut writes it
-      // would echo back as an accepted event and loop the update machinery
-      if (!desired_asserted && !struts_asserted)
-        return;
-
-      if (!get_realized ())
-        return;
-
-      unowned Gdk.X11.Display gdk_display = (get_display () as Gdk.X11.Display);
-      if (gdk_display == null)
-        return;
-
-      unowned Gdk.X11.Window gdk_window = (get_window () as Gdk.X11.Window);
-      if (gdk_window == null)
-        return;
-
-      var first_struts = new ulong[Struts.BOTTOM + 1];
-      for (var i = 0; i < first_struts.length; i++)
-        first_struts[i] = struts[i];
-
-      unowned X.Display display = gdk_display.get_xdisplay ();
-      var xid = gdk_window.get_xid ();
-
-      if (strut_partial_atom == X.None)
-        strut_partial_atom = display.intern_atom ("_NET_WM_STRUT_PARTIAL", false);
-      if (strut_atom == X.None)
-        strut_atom = display.intern_atom ("_NET_WM_STRUT", false);
-
-      gdk_display.error_trap_push ();
-      display.change_property (xid, strut_partial_atom, X.XA_CARDINAL,
-                               32, X.PropMode.Replace, (uchar[]) struts, struts.length);
-      display.change_property (xid, strut_atom, X.XA_CARDINAL,
-                               32, X.PropMode.Replace, (uchar[]) first_struts, first_struts.length);
-      if (gdk_display.error_trap_pop () != X.Success)
-        critical ("Error while setting struts");
-
-      struts_asserted = desired_asserted;
-
-      debug ("DockWindow.write_struts (left = %lu, right = %lu, top = %lu, bottom = %lu)",
-             struts[Struts.LEFT], struts[Struts.RIGHT], struts[Struts.TOP], struts[Struts.BOTTOM]);
     }
 
     /**
@@ -1009,6 +929,38 @@ namespace Plank {
       }
       if (gdk_display.error_trap_pop () != X.Success)
         warning ("Error while removing WM_TAKE_FOCUS from WM_PROTOCOLS");
+    }
+
+    /**
+     * Set a custom _PLANK_NO_BLUR (CARDINAL = 1) property on the X11 window
+     * so compositors like Picom can target the dock window exclusively
+     * without affecting other UTILITY windows.
+     */
+    void set_no_blur_property () {
+      if (!get_realized ())
+        return;
+
+      unowned Gdk.X11.Display gdk_display = (get_display () as Gdk.X11.Display);
+      if (gdk_display == null)
+        return;
+
+      unowned Gdk.X11.Window gdk_window = (get_window () as Gdk.X11.Window);
+      if (gdk_window == null)
+        return;
+
+      unowned X.Display display = gdk_display.get_xdisplay ();
+      var xid = gdk_window.get_xid ();
+
+      if (plank_no_blur_atom == X.None)
+        plank_no_blur_atom = display.intern_atom ("_PLANK_NO_BLUR", false);
+
+      ulong[] value = { 1UL };
+
+      gdk_display.error_trap_push ();
+      display.change_property (xid, plank_no_blur_atom, X.XA_CARDINAL,
+                               32, X.PropMode.Replace, (uchar[]) value, value.length);
+      if (gdk_display.error_trap_pop () != X.Success)
+        warning ("Error while setting _PLANK_NO_BLUR property");
     }
 
   }
