@@ -104,10 +104,11 @@ namespace Plank {
 
       controller.prefs.notify["HideMode"].connect (update_struts);
 
-      // Remove WM_TAKE_FOCUS after realization to prevent focus
-      // stealing under focus-follows-mouse / sloppy focus policies,
-      // and expose _PLANK_NO_BLUR for compositors such as Picom.
+      // Set override-redirect, remove WM_TAKE_FOCUS after realization to
+      // prevent focus stealing under focus-follows-mouse / sloppy focus
+      // policies, and expose _PLANK_NO_BLUR for compositors such as Picom.
       realize.connect (() => {
+        get_window ().set_override_redirect (true);
         remove_take_focus ();
         set_no_blur_property ();
       });
@@ -553,20 +554,14 @@ namespace Plank {
         Logger.verbose ("DockWindow.set_size_request (width = %i, height = %i)", win_rect.width, win_rect.height);
         set_size_request (win_rect.width, win_rect.height);
         controller.renderer.reset_buffers ();
-
-        if (!needs_reposition) {
-          update_struts ();
-          set_hovered_provider (null);
-          set_hovered (null);
-        }
       }
 
-      if (needs_reposition) {
-        Logger.verbose ("DockWindow.move (x = %i, y = %i)", win_rect.x, win_rect.y);
-        requested_x = win_rect.x;
-        requested_y = win_rect.y;
-        move (win_rect.x, win_rect.y);
+      Logger.verbose ("DockWindow.move (x = %i, y = %i)", win_rect.x, win_rect.y);
+      requested_x = win_rect.x;
+      requested_y = win_rect.y;
+      move (win_rect.x, win_rect.y);
 
+      if (needs_resize || needs_reposition) {
         update_struts ();
         set_hovered_provider (null);
         set_hovered (null);
