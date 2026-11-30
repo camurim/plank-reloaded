@@ -34,6 +34,28 @@ Like its predecessor, Plank Reloaded aims to be the simplest dock on the planet,
 - Added Matte-Light, Minimal, and Minimal-Light themes
 - Added theme options to set the indicator, active item, and badge styles
 
+## Changelog — Adaptações para Qtile e i3
+
+Este fork inclui alterações específicas para que o Plank Reloaded funcione adequadamente em tiling window managers X11 como **Qtile** e **i3wm**, sem reservar espaço fixo na área de trabalho nem ser capturado ou reposicionado pelo gerenciador de janelas.
+
+### 2026-11-30 — Override-redirect e posicionamento manual (`54e5f5e`)
+
+- **Override-redirect na inicialização da janela** (`lib/Widgets/DockWindow.vala`): adicionado `get_window ().set_override_redirect (true)` no evento `realize` (mantendo `set_keep_above (true)`), impedindo que o Qtile ou o i3wm gerenciem, façam tiling ou sobrescrevam a geometria do dock.
+- **Posicionamento manual garantido** (`lib/Widgets/DockWindow.vala`): `update_size_and_position ()` passou a chamar `move (win_rect.x, win_rect.y)` incondicionalmente (atualizando `requested_x` e `requested_y`), garantindo que a janela seja posicionada manualmente na borda do monitor ativo. A chamada a `update_struts ()` e a limpeza do estado de hover continuam ocorrendo apenas quando há mudança de tamanho ou posição.
+
+### 2026-11-29 — Adequação inicial ao i3wm e Qtile (`154b54b`)
+
+- **Desativação de X11 struts (`_NET_WM_STRUT` / `_NET_WM_STRUT_PARTIAL`)**:
+  - `lib/PositionManager.vala`: `get_struts ()` agora zera explicitamente todas as entradas do array de struts.
+  - `lib/Widgets/DockWindow.vala`: `update_struts ()`, `clear_struts ()` e `release_struts ()` convertidos em *no-ops* (com remoção de `write_struts ()` e `struts_withheld`), mantendo `struts_asserted = false` em qualquer modo de ocultação para que o dock nunca encolha a área útil das janelas no i3/Qtile.
+- **Tipo de janela `UTILITY` e permanência no topo** (`lib/Widgets/DockWindow.vala`): alterado o `type_hint` de `Gdk.WindowTypeHint.DOCK` para `Gdk.WindowTypeHint.UTILITY` e adicionado `set_keep_above (true)` no bloco `construct`.
+- **Propriedade X11 `_PLANK_NO_BLUR` para compositores (Picom)** (`lib/Widgets/DockWindow.vala`): adicionado `set_no_blur_property ()` no evento `realize`, definindo o átomo `_PLANK_NO_BLUR` (`CARDINAL = 1`) na janela do dock. Isso permite excluir apenas o Plank de regras de blur no Picom sem afetar outras janelas `UTILITY`:
+  ```conf
+  blur-background-exclude = [
+    "_PLANK_NO_BLUR@:32c = 1"
+  ];
+  ```
+
 ## Themes
 
 Plank Reloaded ships with six built-in themes. You can switch themes in **Preferences → Appearance → Theme**.
